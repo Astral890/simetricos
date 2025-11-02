@@ -1,8 +1,8 @@
 // controllers/symmetricController.js
 import express from 'express';
 import crypto from 'crypto';
-import Twofish from 'twofish-ts';
-import Blowfish from 'egoroof-blowfish';
+import { makeSession, encrypt as twofishBlockEncrypt, decrypt as twofishBlockDecrypt } from 'twofish-ts';
+import { Blowfish } from 'egoroof-blowfish';
 
 const router = express.Router();
 
@@ -64,59 +64,71 @@ function chachaDecrypt(keyHex, ivHex, ciphertextHex, tagHex){
 }
 
 /* Blowfish (CBC + PKCS5) using egoroof-blowfish (string key) */
-function blowfishEncrypt(keyStr, plaintext){
-  const bf = new Blowfish(keyStr, Blowfish.MODE.CBC, Blowfish.PADDING.PKCS5);
-  const iv = crypto.randomBytes(8);
-  const cipherBuf = bf.encode(plaintext, Blowfish.TYPE.UINT8ARRAY, iv);
-  return { algorithm:'blowfish-cbc', key: keyStr, iv: iv.toString('hex'), ciphertext: Buffer.from(cipherBuf).toString('hex') };
+function blowfishEncrypt(key, text) {
+  const bf = new Blowfish(key);
+  const encrypted = bf.encode(text); // Devuelve un Uint8Array
+  return Buffer.from(encrypted).toString('hex'); // Convertir a hex para JSON
 }
-function blowfishDecrypt(keyStr, ivHex, ciphertextHex){
-  const bf = new Blowfish(keyStr, Blowfish.MODE.CBC, Blowfish.PADDING.PKCS5);
-  const iv = Buffer.from(ivHex,'hex');
-  const decoded = bf.decode(Buffer.from(ciphertextHex,'hex'), Blowfish.TYPE.UINT8ARRAY, iv);
-  // decoded is Uint8Array
-  return Buffer.from(decoded).toString('utf8');
+
+function blowfishDecrypt(key, hexCipher) {
+  const bf = new Blowfish(key);
+  const bytes = Buffer.from(hexCipher, 'hex');
+  const decrypted = bf.decode(bytes); // Devuelve string
+  return decrypted;
 }
 
 /* Twofish (CBC + PKCS7) using twofish-ts */
-function twofishEncrypt(keyHex, plaintext){
-  const key = Buffer.from(keyHex,'hex');
-  const tf = new Twofish(key);
+
+function twofishEncrypt(keyHex, plaintext) {
+  const keyBytes = Buffer.from(keyHex, 'hex');
+  const ptBytes = Buffer.from(plaintext, 'utf8');
+
+  const session = makeSession(new Uint8Array(keyBytes));
   const blockSize = 16;
-  const iv = crypto.randomBytes(blockSize);
-  const pt = Buffer.from(plaintext, 'utf8');
-  const padLen = blockSize - (pt.length % blockSize || blockSize);
-  const padded = Buffer.concat([pt, Buffer.alloc(padLen, padLen)]);
-  const outBlocks = [];
-  let prev = iv;
-  for(let i=0;i<padded.length;i+=blockSize){
-    const block = padded.slice(i,i+blockSize);
-    const xored = Buffer.from(block.map((b,idx)=> b ^ prev[idx]));
-    const enc = Buffer.from(tf.encryptBlock(xored));
-    outBlocks.push(enc);
-    prev = enc;
+
+  // Padding PKCS7 (o zeros) para que el texto sea múltiplo de blockSize
+  const padLen = blockSize - (ptBytes.length % blockSize || blockSize);
+  const padded = Buffer.concat([ptBytes, Buffer.alloc(padLen, padLen)]);
+
+  const ciphertextBytes = new Uint8Array(padded.length);
+  for (let i = 0; i < padded.length; i += blockSize) {
+    twofishBlockEncrypt(
+      new Uint8Array(padded.slice(i, i + blockSize)),
+      0,
+      ciphertextBytes,
+      i,
+      session
+    );
   }
-  return { algorithm:'twofish-cbc', key: keyHex, iv: iv.toString('hex'), ciphertext: Buffer.concat(outBlocks).toString('hex') };
+
+  return ciphertextBytes.reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), '');
 }
-function twofishDecrypt(keyHex, ivHex, ciphertextHex){
-  const key = Buffer.from(keyHex,'hex');
-  const tf = new Twofish(key);
+
+function twofishDecrypt(keyHex, ciphertextHex) {
+  const keyBytes = Buffer.from(keyHex, 'hex');
+  const ctBytes = Buffer.from(ciphertextHex, 'hex');
+
+  const session = makeSession(new Uint8Array(keyBytes));
   const blockSize = 16;
-  const iv = Buffer.from(ivHex,'hex');
-  const ct = Buffer.from(ciphertextHex,'hex');
-  const out = [];
-  let prev = iv;
-  for(let i=0;i<ct.length;i+=blockSize){
-    const block = ct.slice(i,i+blockSize);
-    const dec = Buffer.from(tf.decryptBlock(block));
-    const plain = Buffer.from(dec.map((b,idx)=> b ^ prev[idx]));
-    out.push(plain);
-    prev = block;
+  const plainBytes = new Uint8Array(ctBytes.length);
+
+  for (let i = 0; i < ctBytes.length; i += blockSize) {
+    twofishBlockDecrypt(
+      new Uint8Array(ctBytes.slice(i, i + blockSize)),
+      0,
+      plainBytes,
+      i,
+      session
+    );
   }
-  const padded = Buffer.concat(out);
-  const padLen = padded[padded.length-1];
-  return padded.slice(0, padded.length - padLen).toString('utf8');
+
+  // Quitar padding PKCS7
+  const padLen = plainBytes[plainBytes.length - 1];
+  const unpadded = plainBytes.slice(0, plainBytes.length - padLen);
+
+  return Buffer.from(unpadded).toString('utf8');
 }
+
 
 /* --- Routes --- */
 /* Encrypt endpoints */
