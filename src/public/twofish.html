@@ -1,0 +1,11 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Twofish</title><link rel="stylesheet" href="styles.css"/><script src="twofish.js" defer></script></head><body>
+<div class="container"><h1>Twofish (CBC)</h1>
+<div class="card">
+<label>Texto</label><textarea id="plaintext"></textarea>
+<label>Key (hex) - opcional</label><input id="key" type="text" placeholder="Dejar vacío para generar random"/>
+<div class="row" style="margin-top:8px"><button id="btnEncrypt" class="btn">Cifrar</button><a class="btn ghost" href="index.html">Volver</a></div>
+<label>Respuesta</label><div id="output" class="result">—</div>
+<label style="margin-top:8px">Descifrar (JSON)</label><textarea id="decryptInput" placeholder='{"key":"...","iv":"...","ciphertext":"..."}'></textarea>
+<div id="decryptRes" class="result">—</div>
+</div></div></body></html>
